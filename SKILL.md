@@ -7,6 +7,8 @@ description: >-
   逐问完备 → 过程沉淀（主动，勿等用户催促）→ 人审/归档/Laya。
   可复用决策/索引策略一成型即 post_task_sediment/vault_dump。
   触发词：知识金库、Vault、skill 适配、前置物料、沉淀知识、主动沉淀、知识审核、Laya、金库环境自检。
+accepts_brief: true
+vault_base: "C:/Users/quanguanming/common-skills-repo/vault-base"
 ---
 
 # vault-base · 共享知识金库底座
@@ -39,9 +41,13 @@ python "<skill_root>/scripts/common_skills_repo.py" status --skill vault-base
 ```bash
 python "<skill_root>/scripts/env_ensure.py"
 python "<skill_root>/scripts/readiness_gate.py" --fix --json
+python "<skill_root>/scripts/vault_version.py" check --print-notice
 ```
 
 - 有 **BLOCKER** → 中止并按 `fix` 修复；`can_write_shared=false` 时**禁止**一切共享侧写入。
+- **R9 版本差**：`assets/vault_version.yml` 的 `adapt_protocol_version` / `min_adapt_protocol_version` 与各 skill `adapted.json` 比对；`strong_upgrade=true` 且落后时输出 `【金库提示】版本差异·需重新适配`，须执行：
+  `python "<skill_root>/scripts/skill_vault_adapt.py" adapt --all --force`
+  （默认含 vault-base 自身，数据落 `_infra/vault-base/`）。
 - 层 2.5：读 `briefs/{skill_id}.md`；缺失则 `brief_bootstrap.py` / `brief_interview.py`。
 
 ## 检索顺序（强制）
@@ -72,10 +78,17 @@ P0/P1 **禁止**把 Skill 默认读源改成公共库，避免资产管理混乱
 ## 沉淀
 
 ```bash
-python "<skill_root>/scripts/vault_dump.py" --skill-id <id> --doc-type answer \
-  --title "..." --question "..." --answer "..." [--shared]
+python "<skill_root>/scripts/vault_dump.py" --strict \
+  --skill-id <id> --doc-type decision \
+  --title "..." --question "..." --answer "..." --basis "..." \
+  --source-ref "<文件:行 或 对话出处>" \
+  --claim-key "<skill_id>/<kebab-slug>" [--candidate-shared]
 ```
 
+- **准入基准**：[references/quality-gate.md](references/quality-gate.md)（三道闸 / claim_key 规范 / 硬拒四类）。宁可不写，不写垃圾。
+- `--strict` 下缺 `claim_key` / `source_ref`、正文过短 → 拒写（`error=quality_gate_failed`）；不加 `--strict` 只出 warning 照写。
+- **去重硬拦（不论是否 strict）**：`claim_key` 撞车 → `dedupe_blocked`；正文 `content_hash` 相同 → 幂等返回已有条。存量收敛：`python scripts/vault_dedupe.py --report` / `--apply [--archive-junk]`。
+- 一个判断一条 MD，同一判断收敛到同一 `claim_key`；结论更新走 supersede/merge 归档，不新增重复条。
 - 单问答单 MD；追问追加「备注」。
 - 落盘前走 `vault_redact`；命中敏感信息强制 `is_candidate_shared=false`。
 - 凭据只允许 `_kb/secrets.local.json`（须 SVN/Git 忽略），禁止写入本 SKILL.md。
@@ -272,6 +285,7 @@ python "<skill_root>/scripts/vault_prefix_cache.py" probe
 
 - [references/readiness.md](references/readiness.md) · R1–R8
 - [references/schema.md](references/schema.md) · MD 契约
+- [references/quality-gate.md](references/quality-gate.md) · 准入质量基准（三道闸 / claim_key / 训练四门）
 - [references/collaboration-protocol.md](references/collaboration-protocol.md) · 多金库读写协作
 - [references/prefix-cache.md](references/prefix-cache.md) · Redis prefixCache
 - [references/laya.md](references/laya.md) · Laya 本地门控与微调
@@ -280,3 +294,67 @@ python "<skill_root>/scripts/vault_prefix_cache.py" probe
 - [references/env-matrix.md](references/env-matrix.md) · 环境检查
 - [references/troubleshooting.md](references/troubleshooting.md) · 排查
 - 安装手册：[docs/install.html](docs/install.html)
+
+<!-- vault-base:begin (managed by skill_vault_adapt; do not edit) -->
+## 知识金库接入（vault-base 适配）
+
+本 skill 已由 `vault-base` 的 `skill_vault_adapt` 注入标准共享链路。  
+**本节为受管内容**：卸载/升级只操作本 marker 区块，不要手工编辑。
+
+**Vault 根**：`C:/Users/quanguanming/common-skills-repo/vault-base`（可用环境变量 `COMMON_SKILLS_REPO` / frontmatter `vault_base` 覆盖）。  
+所有 hooks、preflight 清单、沉淀产物均存放在 vault 侧，本 skill 目录不保存任何注入文件。
+
+### Chat 窗口强制提示（不可省略）
+
+钩子 / `vault_dump` 成功后，stdout 会输出一行以 `【金库提示】` 开头的 `chat_notice`。  
+**Agent 必须在当前 Chat 窗口原样复述该行给用户**（写入完成 / 技能触发），不得只写进内部日志。
+
+若出现 `【金库提示】版本差异·需重新适配`（R9 / `vault_version.py check`）：说明本机适配协议落后于 `assets/vault_version.yml` 的强升级版本——**先**执行  
+`python "C:/Users/quanguanming/common-skills-repo/vault-base/scripts/skill_vault_adapt.py" adapt --all --force`  
+（含 vault-base 自身），再继续业务任务。
+
+### 输出顺序卡点（前置召回必须在结论之前）
+
+`【金库提示】技能触发·前置召回` 必须在向用户输出本轮结论之前贴进 Chat。
+
+- 开工时先跑 `pre_task_recall.py`。拿到这行后，先发给用户，再继续归集、查重和结论。
+- 禁止把这一行附在结论、提交人或报告路径之后。
+- 结论之后才出现「技能触发·前置召回」，算违反本卡点。
+- 过程沉淀、金库写入的 `【金库提示】` 按各自发生时机展示，不能代替前置召回，也不能把前置召回挪到结论后面。
+- 提示用字段体现层级：`class=`（知识分类）、`scope=`（五级范围）、召回时还有 `filter=`（skill/project 硬过滤 + biz/industry 相关性）。
+
+示例：
+- `【金库提示】技能触发·前置召回 | skill=vault-base | scope=指定技能:vault-base | filter=skill硬+project硬+biz相关+industry相关 | hits=N | title=...`
+- `【金库提示】技能触发·过程沉淀 | skill=vault-base | class=业务处理决策 | scope=指定技能:vault-base | title=... | uuid=...`
+- `【金库提示】金库写入 | skill=vault-base | scope=仅本地 | title=... | uuid=... | shared=no`
+
+事件同时写入 MySQL `vault_skill_event_log` 与本地 `_kb/skill_event_log.jsonl`。
+
+### 主动沉淀（硬规则 · 勿等用户催促）
+
+以下任一出现时，**Agent 必须主动**跑步骤 4 沉淀，**禁止**等用户说「帮我沉淀 / 写进金库」才写：
+
+- 可复用决策、业务口径、字段取值路径（如活动快照世界等级/开服天数来源）
+- 检索最短路径 / 优秀索引策略 / 反模式（下次能少绕路）
+- 工具调用链路、结案结论、HTML 报告要点
+
+沉淀时机：结论一成型就写（过程中可多次），结案再补全/升 shared。  
+默认 `--kind` 见 taxonomy（决策→`reusable_decision`/`scenario_decision`；索引策略/链路→`exec_logic`/`search_index_strategy`/`business_flow`）。  
+可共享则 `--share-scope shared`（必要时 `--enqueue`）；敏感强制 private。
+
+### 强制五步（`<vb>` = C:/Users/quanguanming/common-skills-repo/vault-base，本 skill id = `vault-base`）
+
+1. 前置召回：`python "<vb>/assets/skill-adapt/hooks/pre_task_recall.py" --skill-dir <本skill目录> --skill-id vault-base`  
+   → **立刻把输出的 `【金库提示】技能触发·前置召回` 行贴进 Chat，且必须在本轮结论之前**
+2. 前置物料清单（vault 侧）：`<vb>/vault-base/preflight.yml`
+3. `python "<vb>/scripts/preflight_materials.py" missing --skill-dir <本skill目录> --skill-id vault-base --json`  
+   → **一次只问一项**补齐（对齐 grill / Matt Pocock 式 Skills 访谈），再 `write-field`
+4. 执行中过程沉淀（**主动**，见上节）：`python "<vb>/assets/skill-adapt/hooks/post_task_sediment.py" --skill-dir <本skill目录> --skill-id vault-base ...`  
+   → **把 `【金库提示】` 行贴进 Chat**  
+   （协议见 `<vb>/assets/skill-adapt/rules/vault-share-protocol.md`；分类见 `<vb>/assets/skill-adapt/knowledge-taxonomy.yml`）
+5. 结案：可共享结论 `--share-scope shared --enqueue`；私有保持 private。WebPlatform VaultBase 做人审/Laya。  
+   → 写入后 **再次**在 Chat 展示 `【金库提示】金库写入 …`
+
+> 卸载本适配：`python "<vb>/scripts/skill_vault_adapt.py" uninstall --skill-id vault-base`  
+> （沉淀知识保留在 vault 侧 `vault-base/sediment/`，不会随卸载删除。）
+<!-- vault-base:end -->

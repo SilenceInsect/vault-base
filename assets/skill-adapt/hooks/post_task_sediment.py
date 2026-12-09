@@ -41,6 +41,14 @@ def main() -> int:
     ap.add_argument("--answer", required=True)
     ap.add_argument("--scenario", default="")
     ap.add_argument("--share-scope", choices=["private", "shared"], default="private")
+    ap.add_argument(
+        "--knowledge-class", default="",
+        help="前置分类：local_sensitive|general|skill_usage_tip|biz_decision|biz_hard_case",
+    )
+    ap.add_argument(
+        "--knowledge-scope", default="",
+        help="分级范围：local|skill:<id>|project:<名>|biz:<类>|industry",
+    )
     ap.add_argument("--confidence", type=float, default=0.0)
     ap.add_argument("--min-chain", default="")
     ap.add_argument("--full-chain", default="")
@@ -65,11 +73,32 @@ def main() -> int:
     doc_uuid = str(uuid.uuid4())
     tools = [t.strip() for t in (args.tools or "").split(",") if t.strip()]
     shared = args.share_scope == "shared"
+    # 未显式传分级时：private→local；shared→skill:<当前技能>（可进共享且带技能标签）
+    knowledge_scope = (args.knowledge_scope or "").strip() or (
+        "local" if not shared else ("skill:%s" % args.skill_id)
+    )
+    # kind → 分类粗映射（可被 --knowledge-class 覆盖）
+    _kind_class = {
+        "reusable_decision": "biz_decision",
+        "scenario_decision": "biz_decision",
+        "business_flow": "biz_decision",
+        "exec_logic": "skill_usage_tip",
+        "search_index_strategy": "skill_usage_tip",
+        "tool_call_logic": "skill_usage_tip",
+        "goal_attainment": "general",
+        "quality_uplift": "general",
+        "result_html": "general",
+    }
+    knowledge_class = (args.knowledge_class or "").strip() or _kind_class.get(
+        args.kind, "general"
+    )
     payload = {
         "schema_version": 1,
         "uuid": doc_uuid,
         "skill_id": args.skill_id,
         "kind": args.kind,
+        "knowledge_class": knowledge_class,
+        "knowledge_scope": knowledge_scope,
         "doc_type": "decision" if "decision" in args.kind else "reference",
         "title": args.title,
         "scenario": args.scenario,
@@ -96,6 +125,8 @@ def main() -> int:
             'uuid: "%s"' % doc_uuid,
             'skill_id: "%s"' % args.skill_id,
             'kind: "%s"' % args.kind,
+            'knowledge_class: "%s"' % knowledge_class,
+            'knowledge_scope: "%s"' % knowledge_scope,
             'title: "%s"' % args.title.replace('"', "'"),
             'scenario: "%s"' % args.scenario,
             'share_scope: "%s"' % args.share_scope,
@@ -159,8 +190,12 @@ def main() -> int:
             actor=args.author or "skill-hook",
             title=args.title,
             shared=shared,
+            knowledge_class=knowledge_class,
+            knowledge_scope=knowledge_scope,
             detail={
                 "kind": args.kind,
+                "knowledge_class": knowledge_class,
+                "knowledge_scope": knowledge_scope,
                 "yaml": str(yml),
                 "vault_dump_rc": dump_rc,
                 "enqueue_rc": enqueue_rc,
@@ -171,8 +206,10 @@ def main() -> int:
         chat_notice = ev.get("chat_notice") or ""
         event_id = ev.get("event_id") or ""
     except Exception as e:
-        chat_notice = "【金库提示】技能触发·过程沉淀 | skill=%s | log_error=%s" % (
-            args.skill_id, type(e).__name__)
+        chat_notice = (
+            "【金库提示】技能触发·过程沉淀 | skill=%s | "
+            "class=%s | scope=%s | log_error=%s"
+        ) % (args.skill_id, knowledge_class, knowledge_scope, type(e).__name__)
         print(chat_notice, flush=True)
 
     print(json.dumps({

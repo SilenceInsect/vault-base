@@ -14,6 +14,10 @@ REQUIRED = [
 ]
 # plan 3.3 also lists source_task_id as required
 REQUIRED_SOFT = ["source_task_id"]
+# brief 是「活文档」，没有 IP 归属与共享版本语义：不套用这两项
+BRIEF_EXEMPT = {"author_ip", "share_rev", "source_task_id"}
+# _kb/ 是索引与配置（skill-catalog / secrets / 草案），不是知识条目，不参与契约校验
+NON_KNOWLEDGE_PREFIX = ("_kb/",)
 DOC_TYPES = {"answer", "decision", "reference", "brief"}
 UUID_NAME = re.compile(
     r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.md$", re.I
@@ -46,6 +50,7 @@ def check_vault(root: Path, label: str):
     mds = [p for p in root.rglob("*.md") if ".git" not in p.parts]
     fail_files = 0
     issue_n = 0
+    skipped_n = 0
     if not mds:
         print("(无 md 文件)")
         return
@@ -53,6 +58,10 @@ def check_vault(root: Path, label: str):
         rel = p.relative_to(root).as_posix()
         # 归档目录不计入合规验收
         if any(part.startswith("_archive") for part in p.parts):
+            continue
+        # 索引/配置/草案不是知识条目
+        if rel.startswith(NON_KNOWLEDGE_PREFIX):
+            skipped_n += 1
             continue
         text = p.read_text(encoding="utf-8")
         fm, body = parse_fm(text)
@@ -85,10 +94,11 @@ def check_vault(root: Path, label: str):
         if fm is None:
             problems.append("缺少 YAML frontmatter")
         else:
-            missing = [k for k in REQUIRED if k not in fm]
+            exempt = BRIEF_EXEMPT if rel.startswith("briefs/") else set()
+            missing = [k for k in REQUIRED if k not in fm and k not in exempt]
             if missing:
                 problems.append("缺 vault-base 必填字段: " + ",".join(missing))
-            soft_m = [k for k in REQUIRED_SOFT if k not in fm]
+            soft_m = [k for k in REQUIRED_SOFT if k not in fm and k not in exempt]
             if soft_m and not missing:
                 problems.append("缺推荐/方案必填 source_task_id 等: " + ",".join(soft_m))
             dt = fm.get("doc_type", "")
@@ -141,7 +151,9 @@ def main():
     print("  - 普通知识: answers|decisions|references/{uuid4}.md")
     print("  - brief 例外: briefs/{skill_id}.md（语义化）")
     print("  - 样本: briefs/_samples/{skill_id}.sample-N.md")
-    print("  - frontmatter 16 字段契约；正文四区块")
+    print("  - frontmatter 契约；正文四区块")
+    print("  - brief 豁免 author_ip/share_rev/source_task_id（活文档，无归属/版本语义）")
+    print("  - _kb/ 为索引与配置，不参与契约校验")
 
 
 if __name__ == "__main__":

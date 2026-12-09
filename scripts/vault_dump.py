@@ -373,6 +373,10 @@ def dump_md(
         out["gate_hint"] = "条目已写入，但存在质量告警（见 gate.warnings）"
     try:
         from vault_event_log import log_write
+        # 过渡期：share_scope=private → local；候选共享 → skill:<id>（完整五级落地后由调用方传入）
+        _kscope = "local" if (share_scope or "private") == "private" else (
+            "skill:%s" % skill_id if skill_id else "skill"
+        )
         ev = log_write(
             action="vault_dump",
             skill_id=skill_id,
@@ -380,9 +384,11 @@ def dump_md(
             actor=author,
             title=title,
             shared=bool(is_candidate_shared),
+            knowledge_scope=_kscope,
             detail={"path": str(path), "doc_type": doc_type,
                     "redacted": bool(getattr(red, "hit", False)),
-                    "share_scope": share_scope},
+                    "share_scope": share_scope,
+                    "knowledge_scope": _kscope},
             root=root,
             print_notice=True,
         )

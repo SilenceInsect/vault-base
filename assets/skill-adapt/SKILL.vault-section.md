@@ -12,9 +12,24 @@
 钩子 / `vault_dump` 成功后，stdout 会输出一行以 `【金库提示】` 开头的 `chat_notice`。  
 **Agent 必须在当前 Chat 窗口原样复述该行给用户**（写入完成 / 技能触发），不得只写进内部日志。
 
+若出现 `【金库提示】版本差异·需重新适配`（R9 / `vault_version.py check`）：说明本机适配协议落后于 `assets/vault_version.yml` 的强升级版本——**先**执行  
+`python "{{VAULT_BASE}}/scripts/skill_vault_adapt.py" adapt --all --force`  
+（含 vault-base 自身），再继续业务任务。
+
+### 输出顺序卡点（前置召回必须在结论之前）
+
+`【金库提示】技能触发·前置召回` 必须在向用户输出本轮结论之前贴进 Chat。
+
+- 开工时先跑 `pre_task_recall.py`。拿到这行后，先发给用户，再继续归集、查重和结论。
+- 禁止把这一行附在结论、提交人或报告路径之后。
+- 结论之后才出现「技能触发·前置召回」，算违反本卡点。
+- 过程沉淀、金库写入的 `【金库提示】` 按各自发生时机展示，不能代替前置召回，也不能把前置召回挪到结论后面。
+- 提示用字段体现层级：`class=`（知识分类）、`scope=`（五级范围）、召回时还有 `filter=`（skill/project 硬过滤 + biz/industry 相关性）。
+
 示例：
-- `【金库提示】技能触发·前置召回 | skill={{SKILL_ID}} | title=...`
-- `【金库提示】金库写入 | skill={{SKILL_ID}} | title=... | uuid=... | shared=no`
+- `【金库提示】技能触发·前置召回 | skill={{SKILL_ID}} | scope=指定技能:{{SKILL_ID}} | filter=skill硬+project硬+biz相关+industry相关 | hits=N | title=...`
+- `【金库提示】技能触发·过程沉淀 | skill={{SKILL_ID}} | class=业务处理决策 | scope=指定技能:{{SKILL_ID}} | title=... | uuid=...`
+- `【金库提示】金库写入 | skill={{SKILL_ID}} | scope=仅本地 | title=... | uuid=... | shared=no`
 
 事件同时写入 MySQL `vault_skill_event_log` 与本地 `_kb/skill_event_log.jsonl`。
 
@@ -33,7 +48,7 @@
 ### 强制五步（`<vb>` = {{VAULT_BASE}}，本 skill id = `{{SKILL_ID}}`）
 
 1. 前置召回：`python "<vb>/assets/skill-adapt/hooks/pre_task_recall.py" --skill-dir <本skill目录> --skill-id {{SKILL_ID}}`  
-   → **把输出的 `【金库提示】` 行贴进 Chat**
+   → **立刻把输出的 `【金库提示】技能触发·前置召回` 行贴进 Chat，且必须在本轮结论之前**
 2. 前置物料清单（vault 侧）：`<vb>/{{SKILL_ID}}/preflight.yml`
 3. `python "<vb>/scripts/preflight_materials.py" missing --skill-dir <本skill目录> --skill-id {{SKILL_ID}} --json`  
    → **一次只问一项**补齐（对齐 grill / Matt Pocock 式 Skills 访谈），再 `write-field`

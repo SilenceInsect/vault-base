@@ -55,7 +55,30 @@ ACTION_LABEL = {
     "vault_review_approve": "人审通过",
     "vault_review_reject": "人审拒绝",
     "skill_adapt": "技能适配",
+    "version_mismatch": "版本差异·需重新适配",
+    "version_ok": "版本一致",
 }
+
+# knowledge_class（前置识别标签）→ 中文
+CLASS_LABEL = {
+    "local_sensitive": "本地敏感信息",
+    "general": "通用知识",
+    "skill_usage_tip": "技能使用技巧",
+    "biz_decision": "业务处理决策",
+    "biz_hard_case": "业务难点解析",
+}
+
+# knowledge_scope（五级范围）→ 中文；值可带后缀如 skill:foo / project:AMRD
+SCOPE_LABEL = {
+    "local": "仅本地",
+    "skill": "指定技能",
+    "project": "项目通用",
+    "biz": "某类业务",
+    "industry": "行业通用",
+}
+
+# 召回过滤层级默认文案（P1：skill/project 硬过滤；biz/industry 只相关性）
+DEFAULT_RECALL_FILTER = "skill硬+project硬+biz相关+industry相关"
 
 
 def _now() -> str:
@@ -69,6 +92,23 @@ def _local_ip() -> str:
         return ""
 
 
+def _class_display(knowledge_class: str) -> str:
+    raw = (knowledge_class or "").strip()
+    if not raw:
+        return ""
+    return CLASS_LABEL.get(raw, raw)
+
+
+def _scope_display(knowledge_scope: str) -> str:
+    """scope 可为 local / skill:id / project:AMRD / biz:x / industry。"""
+    raw = (knowledge_scope or "").strip()
+    if not raw:
+        return ""
+    head, _, tail = raw.partition(":")
+    label = SCOPE_LABEL.get(head, head)
+    return "%s:%s" % (label, tail) if tail else label
+
+
 def format_chat_notice(
     *,
     action: str,
@@ -76,13 +116,41 @@ def format_chat_notice(
     title: str = "",
     doc_uuid: str = "",
     shared: bool | None = None,
+    knowledge_class: str = "",
+    knowledge_scope: str = "",
+    filter_layers: str = "",
+    class_mix: str = "",
+    project: str = "",
+    hit_count: int | None = None,
     extra: str = "",
 ) -> str:
-    """生成须在 Chat 窗口显式展示的一行提示。"""
+    """生成须在 Chat 窗口显式展示的一行提示。
+
+    分类 / 分级用字段体现（不加动作名后缀）：
+    - class=…（knowledge_class）
+    - scope=…（knowledge_scope 五级）
+    - filter=…（召回时：硬过滤 / 相关性层级）
+    """
     label = ACTION_LABEL.get(action, action)
     parts = ["【金库提示】%s" % label]
     if skill_id:
         parts.append("skill=%s" % skill_id)
+    cls = _class_display(knowledge_class)
+    if cls:
+        parts.append("class=%s" % cls)
+    if class_mix:
+        parts.append("class_mix=%s" % class_mix)
+    sc = _scope_display(knowledge_scope)
+    if sc:
+        parts.append("scope=%s" % sc)
+    if filter_layers:
+        parts.append("filter=%s" % filter_layers)
+    elif action == "pre_task_recall":
+        parts.append("filter=%s" % DEFAULT_RECALL_FILTER)
+    if project:
+        parts.append("project=%s" % project)
+    if hit_count is not None:
+        parts.append("hits=%s" % hit_count)
     if title:
         parts.append("title=%s" % (title[:60] + ("…" if len(title) > 60 else "")))
     if doc_uuid:
@@ -125,7 +193,7 @@ def _mysql_insert(record: dict) -> bool:
                     record.get("actor_ip"),
                     (record.get("title") or "")[:256] or None,
                     json.dumps(record.get("detail") or {}, ensure_ascii=False),
-                    (record.get("chat_notice") or "")[:512] or None,
+                    (record.get("chat_notice") or "")[:768] or None,
                 ),
             )
         store._conn.commit()
@@ -168,6 +236,12 @@ def log_event(
     actor: str = "",
     title: str = "",
     shared: bool | None = None,
+    knowledge_class: str = "",
+    knowledge_scope: str = "",
+    filter_layers: str = "",
+    class_mix: str = "",
+    project: str = "",
+    hit_count: int | None = None,
     detail: dict | None = None,
     root: Path | None = None,
     print_notice: bool = True,
@@ -175,15 +249,42 @@ def log_event(
     """记录一条事件并返回含 chat_notice 的结果。
 
     print_notice=True 时向 stdout 打印一行【金库提示】，供 Agent 原样转述。
+    分类 / 分级可显式传入，或从 detail 键 knowledge_class / knowledge_scope /
+    filter_layers / class_mix / project / hit_count 回填。
     """
     root = root or vault_root()
+    detail = dict(detail or {})
+    knowledge_class = knowledge_class or str(detail.get("knowledge_class") or "")
+    knowledge_scope = knowledge_scope or str(detail.get("knowledge_scope") or "")
+    filter_layers = filter_layers or str(detail.get("filter_layers") or "")
+    class_mix = class_mix or str(detail.get("class_mix") or "")
+    project = project or str(detail.get("project") or "")
+    if hit_count is None and detail.get("hit_count") is not None:
+        try:
+            hit_count = int(detail.get("hit_count"))
+        except (TypeError, ValueError):
+            hit_count = None
     notice = format_chat_notice(
         action=action,
         skill_id=skill_id,
         title=title,
         doc_uuid=doc_uuid,
         shared=shared,
+        knowledge_class=knowledge_class,
+        knowledge_scope=knowledge_scope,
+        filter_layers=filter_layers,
+        class_mix=class_mix,
+        project=project,
+        hit_count=hit_count,
     )
+    if knowledge_class:
+        detail.setdefault("knowledge_class", knowledge_class)
+    if knowledge_scope:
+        detail.setdefault("knowledge_scope", knowledge_scope)
+    if filter_layers:
+        detail.setdefault("filter_layers", filter_layers)
+    if project:
+        detail.setdefault("project", project)
     record = {
         "event_id": str(uuidlib.uuid4()),
         "event_type": event_type,
@@ -194,7 +295,9 @@ def log_event(
         "actor_ip": _local_ip(),
         "title": title or "",
         "shared": shared,
-        "detail": detail or {},
+        "knowledge_class": knowledge_class or "",
+        "knowledge_scope": knowledge_scope or "",
+        "detail": detail,
         "chat_notice": notice,
         "created_at": _now(),
     }

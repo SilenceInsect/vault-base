@@ -1,0 +1,26 @@
+# vault-base 版本与适配协议（强升级信号源）
+# 调用金库（readiness / recall / pre_task_recall）时比对各 skill 的 adapted.json
+schema_version: 1
+
+# 产品/包版本（展示用）
+vault_version: "0.3.0"
+
+# 适配协议版本：SKILL.vault-section / hooks / taxonomy 契约变更时递增
+adapt_protocol_version: 3
+
+# 低于此协议版本的已适配 skill → 强升级，须重新 adapt
+min_adapt_protocol_version: 3
+
+# 是否建议/要求强升级（与 min 配套；true 时版本差提示 level=STRONG）
+strong_upgrade: true
+
+strong_upgrade_reason: >-
+  knowledge_class / knowledge_scope 五级范围、【金库提示】class/scope/filter 字段、
+  存量分类分级回填；vault-base 自身必须纳入适配。
+
+# 本版本要求的动作
+required_actions:
+  - "python scripts/skill_vault_adapt.py adapt --all --force --include-infra"
+  - "python scripts/vault_backfill_class_scope.py --apply"
+
+released_at: "2026-03-09"

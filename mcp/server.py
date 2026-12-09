@@ -98,6 +98,8 @@ def vault_dump(
     candidate_shared: bool = False,
     task_id: str = "",
     source_ref: str = "",
+    claim_key: str = "",
+    strict: bool = False,
 ) -> str:
     """将问答/决策沉淀为本地 Vault 标准化 MD（敏感信息命中则强制私有）。
 
@@ -114,6 +116,8 @@ def vault_dump(
         candidate_shared: 是否候选共享（命中脱敏则强制 false）
         task_id: 来源任务 id
         source_ref: 来源引用
+        claim_key: 去重锚点（{skill_id}/{kebab}，≤64）；strict 下必填
+        strict: 准入闸不通过则拒写，返回 error=quality_gate_failed
     """
     from vault_dump import dump_md  # type: ignore
 
@@ -133,7 +137,11 @@ def vault_dump(
         source_task_id=task_id,
         source_ref=source_ref,
         is_candidate_shared=bool(candidate_shared),
+        claim_key=claim_key,
+        strict=bool(strict),
     )
+    if res.get("error"):
+        return _json(res)
     res["ok"] = True
     return _json(res)
 

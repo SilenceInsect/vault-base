@@ -146,6 +146,35 @@ laya-serve
 | 可用 | ≥200 条人审一致标签 | share/private/敏感均衡 |
 | 稳产 | ≥2k–30k 问句级 | 对齐上游 notebook 量级 |
 
+### 6.5 启动训练的四个门
+
+样本量不是唯一条件。四个门全满足才开训，缺一不开：
+
+| 门 | 判据 | 为什么 |
+|----|------|--------|
+| G1 总量 | ≥200 条人审一致标签（approved + rejected 都算） | 低于此只够冒烟 |
+| G2 均衡 | share : private ∈ [1:4, 4:1]，且 share ≥80 | **最容易被忽略的否决项**：只有 private 的语料会训出「全判 private」，测试集准确率 96% 但完全没用 |
+| G3 去重 | `claim_key` 覆盖 ≥90%，同 key 冲突已 supersede | 同义重复 = 隐式过采样，模型学的是措辞不是判据 |
+| G4 留出 | ≥15% held-out，不参与训练也不用于调温度 | 在训练集上 fit 温度会得到虚假的高置信 |
+
+**G3 是前置条件，不是并列条件**：没有 `claim_key` 就没法判断「这 200 条里有多少是同一条」。
+回填见 [quality-gate.md](quality-gate.md) 与 `scripts/vault_backfill_claim_key.py`。
+
+### 6.6 接入与训练是两个门槛
+
+| | 前置条件 | 现在能不能做 |
+|---|---|---|
+| **接入**（当分流器） | 只需服务能起、协议对得上 | 能。但零样本阶段只做分流，`share_min_confidence` 不要降 |
+| **训练**（微调） | G1–G4 | 不能，差一个数量级 |
+
+接入的价值在零样本就存在：`laya.enabled=false` 时 `judge_rules` 对所有 candidate 返回
+`uncertain / needs_llm=1`，等于**人审承担 100% 分类工作**。接了之后人只看 `needs_llm=1`。
+
+训练要等数据。等不及就把「人审判决日志」当第一优先训练集——那批数据比任何合成样本都值钱。
+
+基线（2026-11-08 实测，`--local-only`）：导出 32 条，share 1 / private 20 / needs_human 11。
+share 正样本占比 3%，四个门一个没过。
+
 ## 7. 与 Redis / 召回
 
 Laya **不**替代 `vault:c:` prefixCache，也 **不**参与 `vault_cache_ask`。  

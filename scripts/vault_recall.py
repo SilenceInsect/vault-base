@@ -44,11 +44,17 @@ def _local_hits(vault: Path, skill_id: str, query: str, limit: int) -> list[dict
         for p in d.rglob("*.md"):
             if p.name.startswith("_"):
                 continue
+            # 归档目录不参与召回（_archive 或任意路径段）
+            if any(part == "_archive" or part.startswith("_archive") for part in p.parts):
+                continue
             try:
                 text = p.read_text(encoding="utf-8")
             except Exception:
                 continue
             meta = _parse_fm(text)
+            # superseded 条目即使误放 live 目录也不召回
+            if (meta.get("status") or "").strip() in ("superseded", "archived", "rejected"):
+                continue
             sid = meta.get("skill_id") or ""
             if sub == "briefs":
                 if skill_id and p.stem != skill_id and not p.stem.startswith(skill_id):

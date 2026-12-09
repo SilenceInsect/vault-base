@@ -101,18 +101,35 @@ def main() -> int:
 
     chat_notice = ""
     event_id = ""
+    version_notice = ""
+    try:
+        from vault_version import check_version  # type: ignore
+        vrep = check_version(skill_id=args.skill_id)
+        if vrep.get("needs_readapt"):
+            version_notice = vrep.get("chat_notice") or ""
+            if version_notice:
+                print(version_notice, flush=True)
+    except Exception:
+        version_notice = ""
+
     try:
         from vault_event_log import log_trigger  # type: ignore
+        # 召回提示固定体现分类×分级过滤层级（P1：skill/project 硬；biz/industry 相关）
         ev = log_trigger(
             action="pre_task_recall",
             skill_id=args.skill_id,
             actor="skill-hook",
             title=query[:80],
+            knowledge_scope="skill:%s" % args.skill_id,
+            filter_layers="skill硬+project硬+biz相关+industry相关",
+            hit_count=len(uuids),
             detail={
                 "query": query,
                 "hit_count": len(uuids),
                 "uuids": uuids[:20],
                 "redis_available": bool(report.get("redis_available")),
+                "knowledge_scope": "skill:%s" % args.skill_id,
+                "filter_layers": "skill硬+project硬+biz相关+industry相关",
             },
             root=vault_root(),
             print_notice=True,
@@ -120,8 +137,11 @@ def main() -> int:
         chat_notice = ev.get("chat_notice") or ""
         event_id = ev.get("event_id") or ""
     except Exception as e:
-        chat_notice = "【金库提示】技能触发·前置召回 | skill=%s | log_error=%s" % (
-            args.skill_id, type(e).__name__)
+        chat_notice = (
+            "【金库提示】技能触发·前置召回 | skill=%s | "
+            "scope=指定技能:%s | filter=skill硬+project硬+biz相关+industry相关 | "
+            "log_error=%s"
+        ) % (args.skill_id, args.skill_id, type(e).__name__)
         print(chat_notice, flush=True)
 
     result = {
@@ -133,6 +153,7 @@ def main() -> int:
         "titles": titles,
         "checklist": str(checklist),
         "chat_notice": chat_notice,
+        "version_notice": version_notice,
         "event_id": event_id,
     }
     print(json.dumps(result, ensure_ascii=False, indent=2))

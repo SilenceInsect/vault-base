@@ -55,10 +55,12 @@ LEGACY_SECTION_MARK = "## 知识金库接入（vault-base 适配）"
 LEGACY_SECTION_RE = re.compile(
     r"^## 知识金库接入（vault-base 适配）.*?(?=^## |\Z)", re.S | re.M
 )
+# 基础设施 skill：默认仍可适配；vault-base 必须适配（数据落 _infra/）
 SKIP_NAMES = {
-    "vault-base", "skill-orchestrator", "create-rule", "create-skill",
+    "skill-orchestrator", "create-rule", "create-skill",
     "update-cursor-settings", "create-hook",
 }
+INFRA_SKILL_IDS = frozenset({"vault-base"})
 
 # v1 注入到业务 skill 的文件 → 对应模板（内容一致才允许自动删除）
 LEGACY_TEMPLATE_MAP = {
@@ -77,7 +79,10 @@ def skill_data_dir(skill_id: str) -> Path:
     """per-skill 数据目录：<vault-base>/<skill_id>/（顶层，单目录装全部数据）。
 
     目录内固定三件：preflight.yml / sediment/ / adapted.json。
+    vault-base 自身落 ``_infra/vault-base/``，避免与包根目录冲突。
     """
+    if skill_id in INFRA_SKILL_IDS:
+        return vb_skill_root() / "_infra" / skill_id
     return vb_skill_root() / skill_id
 
 
@@ -429,7 +434,7 @@ def adapt_skill(skill_id: str, copies: list[dict], *, force: bool = False) -> di
 
     copies: [{"path", "real", "is_link", "sources"}]（discover_skills 产出，仅实体副本）
     """
-    if skill_id in RESERVED_ROOT_NAMES:
+    if skill_id in RESERVED_ROOT_NAMES and skill_id not in INFRA_SKILL_IDS:
         return {
             "ok": False,
             "skill_id": skill_id,
@@ -439,6 +444,13 @@ def adapt_skill(skill_id: str, copies: list[dict], *, force: bool = False) -> di
     sd = skill_data_dir(skill_id)
     sd.mkdir(parents=True, exist_ok=True)
     actions: list = []
+    # 版本戳：写入 adapt_protocol_version / vault_version，供版本差钩子检测
+    try:
+        from vault_version import stamp_for_adapt  # type: ignore
+        ver_stamp = stamp_for_adapt(vb_skill_root())
+    except Exception:
+        ver_stamp = {"adapt_protocol_version": 0, "vault_version": "",
+                     "version_stamped_at": ""}
 
     # 昨日过渡布局 → 新根（幂等）
     _migrate_interim_layout(skill_id, actions)
@@ -514,9 +526,14 @@ def adapt_skill(skill_id: str, copies: list[dict], *, force: bool = False) -> di
         "copies": sorted(rec_copies.values(), key=lambda x: x["path"]),
         "actions": actions,
         "adapted_at": now,
+        "adapt_protocol_version": ver_stamp.get("adapt_protocol_version"),
+        "vault_version": ver_stamp.get("vault_version"),
+        "version_stamped_at": ver_stamp.get("version_stamped_at"),
     }
     vault_record_path(skill_id).write_text(
         json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
+    actions.append(("version_stamp", "protocol=%s vault=%s" % (
+        ver_stamp.get("adapt_protocol_version"), ver_stamp.get("vault_version"))))
 
     first_real = copies[0]["real"] if copies else ""
     return {
@@ -528,6 +545,8 @@ def adapt_skill(skill_id: str, copies: list[dict], *, force: bool = False) -> di
         "per_copy": per_copy,
         "integration": str(sd),
         "data_dir": str(sd),
+        "adapt_protocol_version": ver_stamp.get("adapt_protocol_version"),
+        "vault_version": ver_stamp.get("vault_version"),
         "touched_in_skill": ["SKILL.md"] * len(copies),
         "next": [
             'python "%s/assets/skill-adapt/hooks/pre_task_recall.py" --skill-dir "%s" --skill-id %s'
@@ -715,7 +734,11 @@ def cmd_adapt(args) -> int:
         if not copies:
             results.append({"ok": False, "skill_id": sid, "error": "no real copies"})
             continue
-        if sid in SKIP_NAMES and not args.include_infra:
+        if sid in INFRA_SKILL_IDS and getattr(args, "exclude_infra", False):
+            results.append({"ok": False, "skill_id": sid, "skipped": True,
+                            "reason": "exclude_infra"})
+            continue
+        if sid in SKIP_NAMES and not getattr(args, "include_infra", True):
             results.append({"ok": False, "skill_id": sid, "skipped": True})
             continue
         try:
@@ -822,8 +845,10 @@ def main() -> int:
     p.add_argument("--skill-dir")
     p.add_argument("--all", action="store_true")
     p.add_argument("--force", action="store_true")
-    p.add_argument("--include-infra", action="store_true",
-                   help="连 vault-base 自身等基础设施 skill 也适配")
+    p.add_argument("--include-infra", action="store_true", default=True,
+                   help="包含 vault-base 自身（默认开启；数据落 _infra/）")
+    p.add_argument("--exclude-infra", action="store_true",
+                   help="跳过 vault-base 等 INFRA_SKILL_IDS")
     p.set_defaults(func=cmd_adapt)
 
     p = sub.add_parser("uninstall", help="摘除所有副本路由节 + vault 侧清单/账本（沉淀保留）")

@@ -2,6 +2,49 @@
 schema_version: 1
 doc_type: knowledge_taxonomy
 
+# 前置识别标签（knowledge_class）——与沉淀 kind 正交；【金库提示】用 class=
+knowledge_classes:
+  - id: local_sensitive
+    label: 本地敏感信息
+    note: 密钥、绝对路径等；强制不可进共享
+  - id: general
+    label: 通用知识
+  - id: skill_usage_tip
+    label: 技能使用技巧
+  - id: biz_decision
+    label: 业务处理决策
+  - id: biz_hard_case
+    label: 业务难点解析
+
+# 五级范围（knowledge_scope）——替换 share_scope 语义；【金库提示】用 scope=
+# 召回：local 本机；skill/project 硬过滤；biz/industry 只相关性
+knowledge_scopes:
+  - id: local
+    label: 仅本地
+    value_form: "local|{UserName|PCId}"
+    can_share: false
+    recall: local_only
+  - id: skill
+    label: 指定技能
+    value_form: "skill:{skill_id}"
+    can_share: true
+    recall: hard_filter_skill
+  - id: project
+    label: 项目通用
+    value_form: "project:{项目名}"
+    can_share: true
+    recall: hard_filter_project
+  - id: biz
+    label: 某类业务
+    value_form: "biz:{业务类型}"
+    can_share: true
+    recall: relevance_only
+  - id: industry
+    label: 行业通用
+    value_form: "industry"
+    can_share: true
+    recall: relevance_only
+
 # 审核态
 review_status:
   - id: pending_human

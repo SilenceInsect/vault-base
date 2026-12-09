@@ -211,6 +211,37 @@ def check_r8(root: Path, skill_id: str | None) -> dict:
     return gate("OK", True, "brief has brief_rev, updated_at, 迭代记录")
 
 
+def check_r9_version(skill_id: str | None = None) -> tuple[dict, dict]:
+    """R9：适配协议版本差。强升级未完成 → DEGRADED（不阻断本地写，但提示重适配）。"""
+    try:
+        from vault_version import check_version
+        report = check_version(skill_id=skill_id or "")
+    except Exception as e:
+        return gate("INFO", True, "version check skipped: %s" % type(e).__name__), {}
+    if report.get("ok"):
+        return gate(
+            "OK", True,
+            "vault=%s protocol=%s adapted_ok=%d"
+            % (report.get("vault_version"), report.get("adapt_protocol_version"),
+               len(report.get("ok_skills") or [])),
+        ), report
+    level = "DEGRADED"
+    detail = (
+        "stale=%d level=%s vault=%s min_protocol=%s — %s"
+        % (
+            len(report.get("stale") or []),
+            report.get("level"),
+            report.get("vault_version"),
+            report.get("min_adapt_protocol_version"),
+            (report.get("strong_upgrade_reason") or "")[:120],
+        )
+    )
+    fix = " ; ".join(report.get("required_actions") or [
+        "python scripts/skill_vault_adapt.py adapt --all --force --include-infra"
+    ])
+    return gate(level, False, detail, fix), report
+
+
 def run_gate(args) -> dict:
     root = ensure_dirs(vault_root(args.vault))
     if args.fix:
@@ -223,6 +254,9 @@ def run_gate(args) -> dict:
     gates["R2"] = check_r2(root, timeout)
     gates["R3"] = check_r3(root, fix=args.fix)
     gates["R4"], can_shared = check_r4(root)
+
+    # R9 版本差：quick 也跑（调用金库即应感知强升级）
+    gates["R9"], version_report = check_r9_version(args.skill_id)
 
     if not args.quick:
         gates["R5"] = check_r5(Path(args.skill_dir) if args.skill_dir else None)
@@ -242,16 +276,26 @@ def run_gate(args) -> dict:
     can_write_local = gates["R1"]["ok"] or gates["R1"]["level"] == "DEGRADED"
     can_scan_git = gates["R3"]["ok"]
 
-    return {
+    out = {
         "ready": ready,
         "gate": gates,
         "capability": {
             "can_write_shared": can_shared and gates["R2"]["ok"],
             "can_write_local": can_write_local,
             "can_scan_git": can_scan_git,
+            "needs_readapt": bool(version_report.get("needs_readapt")),
+            "adapt_protocol_version": version_report.get("adapt_protocol_version"),
+            "vault_version": version_report.get("vault_version"),
         },
         "vault": str(root),
+        "version": version_report,
     }
+    # 版本差异时打印【金库提示】，供 Agent 原样转述
+    notice = version_report.get("chat_notice") or ""
+    if notice and version_report.get("needs_readapt"):
+        print(notice, flush=True)
+        out["chat_notice"] = notice
+    return out
 
 
 def main() -> int:

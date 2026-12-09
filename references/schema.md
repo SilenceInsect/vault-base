@@ -2,11 +2,13 @@
 
 必填 frontmatter：`schema_version`, `uuid`, `skill_id`, `doc_type`, `title`, `author`, `author_ip`, `created_at`, `updated_at`, `is_candidate_shared`, `share_rev`, `tags`, `content_hash`, `claim_key`, `source_ref`。
 
-推荐：`source_task_id`，`share_scope`，`owner`。
+推荐：`source_task_id`，`share_scope`，`owner`，`knowledge_class`，`knowledge_scope`。
 
 | 字段 | 取值 | 说明 |
 |------|------|------|
-| `share_scope` | `private` \| `team` | 缺省 `private`。仅 `team` 才可做共享候选 |
+| `share_scope` | `private` \| `team` | 缺省 `private`。过渡期仍保留；语义正迁移到 `knowledge_scope` |
+| `knowledge_class` | `local_sensitive` \| `general` \| `skill_usage_tip` \| `biz_decision` \| `biz_hard_case` | 前置识别分类；存量回填见 `vault_backfill_class_scope.py` |
+| `knowledge_scope` | `local` \| `skill:{id}` \| `project:{名}` \| `biz:{类}` \| `industry` | 五级可见范围；`local` 禁止进共享；召回时 skill/project 硬过滤，biz/industry 只相关性 |
 | `owner` | 使用者 id（如 `quanguanming`） | 本机私有 / 盘符路径类条目建议必填；标明归属，禁止当团队默认路径 |
 | `is_candidate_shared` | bool | 默认 false；redact / 本机环境命中强制 false |
 
